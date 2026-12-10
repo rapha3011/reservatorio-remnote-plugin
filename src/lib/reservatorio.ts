@@ -1,0 +1,220 @@
+import type { PluginRem as Rem, RichTextInterface, RNPlugin } from '@remnote/plugin-sdk';
+
+export const SETTING_API_URL = 'api-url';
+export const SETTING_TOKEN = 'token';
+export const SETTING_DESTINO = 'destino';
+export const SETTING_AUTO = 'auto-import';
+export const SETTING_SMART = 'smart-placement';
+export const DEFAULT_API_URL = 'https://reservatorio-estudos-28nm.vercel.app';
+export const DEFAULT_DESTINO = 'Reservatório';
+const SENT_KEY = 'sent-ids';
+
+export type CardType = 'BASIC_FORWARD' | 'MULTILINE' | 'CLOZE' | 'BACKWARD';
+
+export interface ReservatorioCard {
+  id: string;
+  card_type: CardType;
+  card_front: string;
+  card_back: string;
+  topic: string | null;
+}
+
+export interface Config {
+  baseUrl: string;
+  token: string;
+  destino: string;
+}
+
+export async function getConfig(plugin: RNPlugin): Promise<Config> {
+  const rawUrl = ((await plugin.settings.getSetting<string>(SETTING_API_URL)) || DEFAULT_API_URL).trim();
+  const token = ((await plugin.settings.getSetting<string>(SETTING_TOKEN)) || '').trim();
+  const destino = ((await plugin.settings.getSetting<string>(SETTING_DESTINO)) || DEFAULT_DESTINO).trim();
+  if (!token) {
+    throw new Error('Cole o seu token do Reservatório nas configurações do plugin (Configurações → Plugins).');
+  }
+  return { baseUrl: rawUrl.replace(/\/+$/, ''), token, destino: destino || DEFAULT_DESTINO };
+}
+
+export async function call<T>(config: Config, path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${config.baseUrl}${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', 'X-Shortcut-Token': config.token, ...(init?.headers ?? {}) },
+    });
+  } catch {
+    throw new Error('Não consegui falar com o Reservatório. Confira a internet e o endereço do app.');
+  }
+  const body = await response.json().catch(() => ({}));
+  if (response.status === 401) throw new Error('Token inválido. Copie de novo em Configurações do Reservatório.');
+  if (!response.ok) throw new Error(body?.error || `Erro ${response.status} no Reservatório.`);
+  return body as T;
+}
+
+/** Cartões aprovados que ainda não foram para o RemNote. */
+export async function fetchPendingCards(plugin: RNPlugin): Promise<ReservatorioCard[]> {
+  const config = await getConfig(plugin);
+  const { cards } = await call<{ cards: ReservatorioCard[] }>(config, '/api/remnote/cards');
+  return cards;
+}
+
+// ---------------------------------------------------------------------------
+// Texto → Rich Text do RemNote
+// ---------------------------------------------------------------------------
+
+function newClozeId(): string {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** "PA grave: {{160x110}}" → ["PA grave: ", {cloze "160x110"}] */
+export function toRichText(text: string): RichTextInterface {
+  const parts: RichTextInterface = [];
+  const pattern = /\{\{(.+?)\}\}/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    if (index > last) parts.push(text.slice(last, index));
+    parts.push({ i: 'm', text: match[1], cId: newClozeId() } as RichTextInterface[number]);
+    last = index + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+/** Itens de lista: 1 por linha; linha única com 3+ partes separadas por ";" também vira lista. */
+export function listItems(back: string): string[] {
+  const lines = back
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[-*•]\s*/, '').trim())
+    .filter(Boolean);
+  if (lines.length === 1) {
+    const parts = lines[0].split(/\s*;\s*/).filter(Boolean);
+    if (parts.length >= 3) return parts;
+  }
+  return lines;
+}
+
+// ---------------------------------------------------------------------------
+// Criação dos Rems
+// ---------------------------------------------------------------------------
+
+export async function findOrCreateDestination(plugin: RNPlugin, name: string): Promise<Rem> {
+  const existing = await plugin.rem.findByName([name], null);
+  if (existing) return existing;
+  const rem = await plugin.rem.createRem();
+  if (!rem) throw new Error('O RemNote não deixou criar o Rem de destino.');
+  await rem.setText([name]);
+  await rem.setIsDocument(true);
+  return rem;
+}
+
+async function newRem(plugin: RNPlugin, parent: Rem, text: RichTextInterface): Promise<Rem> {
+  const rem = await plugin.rem.createRem();
+  if (!rem) throw new Error('O RemNote não deixou criar o cartão.');
+  await rem.setText(text);
+  await rem.setParent(parent);
+  return rem;
+}
+
+async function addListChildren(plugin: RNPlugin, rem: Rem, items: string[]) {
+  for (const item of items) {
+    const child = await newRem(plugin, rem, toRichText(item));
+    await child.setIsCardItem(true);
+  }
+}
+
+/**
+ * Cria o cartão igual ao que o RemNote faria com a sintaxe:
+ *  BASIC_FORWARD  "Frente >> Verso"
+ *  CLOZE          "Texto com {{oculto}}"
+ *  MULTILINE      "Frente >>>" + itens
+ *  BACKWARD       "Nome << Descrição"  ou  "Nome <<<" + itens
+ */
+export async function createCardRem(plugin: RNPlugin, parent: Rem, card: ReservatorioCard): Promise<Rem> {
+  const front = card.card_front.trim();
+  const back = card.card_back.trim();
+  const rem = await newRem(plugin, parent, toRichText(front));
+
+  switch (card.card_type) {
+    case 'CLOZE':
+      return rem;
+    case 'MULTILINE': {
+      await addListChildren(plugin, rem, listItems(back));
+      await rem.setPracticeDirection('forward');
+      return rem;
+    }
+    case 'BACKWARD': {
+      const items = listItems(back);
+      if (items.length <= 1) {
+        await rem.setBackText(toRichText(items[0] ?? ''));
+      } else {
+        await addListChildren(plugin, rem, items);
+      }
+      await rem.setPracticeDirection('backward');
+      return rem;
+    }
+    default: {
+      await rem.setBackText(toRichText(back));
+      await rem.setPracticeDirection('forward');
+      return rem;
+    }
+  }
+}
+
+export interface ImportResult {
+  created: number;
+  skipped: number;
+  destino: string;
+  failed: number;
+  /** Cartões criados nesta rodada (para sugerir o lugar certo depois). */
+  createdCards: Array<{ remId: string; card: ReservatorioCard }>;
+}
+
+/** Busca os cartões aprovados, cria os Rems e marca no Reservatório como enviados. */
+export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
+  const config = await getConfig(plugin);
+  const { cards } = await call<{ cards: ReservatorioCard[] }>(config, '/api/remnote/cards');
+
+  // Proteção contra duplicar: cartões que já criamos mas o app não marcou (ex.: internet caiu).
+  const alreadySent = new Set((await plugin.storage.getSynced<string[]>(SENT_KEY)) ?? []);
+  const toCreate = cards.filter((c) => !alreadySent.has(c.id));
+  const skippedIds = cards.filter((c) => alreadySent.has(c.id)).map((c) => c.id);
+
+  if (cards.length === 0) return { created: 0, skipped: 0, failed: 0, destino: config.destino, createdCards: [] };
+
+  const parent = toCreate.length ? await findOrCreateDestination(plugin, config.destino) : null;
+  const createdIds: string[] = [];
+  const createdCards: ImportResult['createdCards'] = [];
+  let failed = 0;
+  for (const card of toCreate) {
+    try {
+      const rem = await createCardRem(plugin, parent!, card);
+      createdIds.push(card.id);
+      createdCards.push({ remId: rem._id, card });
+      alreadySent.add(card.id);
+      await plugin.storage.setSynced(SENT_KEY, [...alreadySent].slice(-2000));
+    } catch (error) {
+      console.error('[Reservatório] falha ao criar cartão', card.id, error);
+      failed += 1;
+    }
+  }
+
+  const toMark = [...createdIds, ...skippedIds];
+  for (let i = 0; i < toMark.length; i += 200) {
+    await call(config, '/api/remnote/mark-sent', {
+      method: 'POST',
+      body: JSON.stringify({ ids: toMark.slice(i, i + 200) }),
+    });
+  }
+
+  return { created: createdIds.length, skipped: skippedIds.length, failed, destino: config.destino, createdCards };
+}
+
+export function describeResult(result: ImportResult): string {
+  if (result.created === 0 && result.skipped === 0 && result.failed === 0) {
+    return 'Nenhum cartão aprovado esperando no Reservatório.';
+  }
+  const parts = [`${result.created} cartão(ões) criado(s) em "${result.destino}".`];
+  if (result.failed) parts.push(`${result.failed} falharam (continuam no Reservatório).`);
+  return parts.join(' ');
+}

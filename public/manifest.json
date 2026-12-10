@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "id": "reservatorio_estudos",
+  "name": "Reservatório de Estudos",
+  "author": "rapha3011",
+  "repoUrl": "https://github.com/rapha3011/reservatorio-remnote-plugin",
+  "version": {
+    "major": 1,
+    "minor": 1,
+    "patch": 0
+  },
+  "theme": [],
+  "enableOnMobile": false,
+  "description": "Personal plugin: imports the flashcards I approve in my study app (Reservatório de Estudos) into RemNote.",
+  "requestNative": false,
+  "unlisted": true,
+  "requiredScopes": [
+    {
+      "type": "All",
+      "level": "ReadCreateModifyDelete"
+    }
+  ]
+}

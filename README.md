@@ -1,0 +1,47 @@
+# Reservatório de Estudos — RemNote plugin
+
+Personal (unlisted) plugin that imports the flashcards I approve in my own study app,
+"Reservatório de Estudos", into RemNote.
+
+## What it does
+
+- Every 20 seconds while RemNote is open (can be turned off in the settings), it asks my app for
+  approved flashcards that were not imported yet and creates them in a "Reservatório" inbox document,
+  using RemNote syntax (`>>`, `{{cloze}}`, `>>>`, `<<`, `<<<`).
+- After creating a card, it tells the app the card was imported, so it is never imported twice.
+- Optional "smart placement": it suggests where each new card belongs in my notes and opens a popup
+  so I can confirm, pick another place, or leave it in the inbox. Nothing is moved without my confirmation.
+
+## Data and privacy (third-party service disclosure)
+
+This plugin talks to **one external service: my own app** (default
+`https://reservatorio-estudos-28nm.vercel.app`, configurable in the plugin settings), authenticated with a
+personal token that the user pastes in the settings.
+
+- It **downloads** the user's approved flashcards from that app.
+- It **sends** back the ids of the cards it imported.
+- If "smart placement" is on, it **sends** the card text plus the names of up to 25 candidate Rems
+  (titles of the user's own notes that share words with the card) to the app, which asks Google Gemini
+  to choose the best place. Turn the setting off to never send note titles.
+
+No data goes anywhere else. Without a token the plugin does nothing.
+
+## Permissions
+
+`All / ReadCreateModifyDelete` is needed to create the inbox document and the cards, to read note titles
+for the placement suggestion, and to move a card to the place the user confirms.
+
+## Development
+
+```bash
+npm install
+npm run dev     # http://localhost:8080 ("Develop from localhost" in RemNote)
+npm run build   # creates PluginZip.zip (for "Upload plugin")
+```
+
+---
+
+### Em português (para mim)
+
+Importa os flashcards aprovados no Reservatório para o RemNote, sozinho, e sugere o lugar certo de cada um.
+Token: Reservatório → Configurações → Plugin do RemNote → "Copiar token" → colar em RemNote → Configurações → Plugins.
