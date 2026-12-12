@@ -1,4 +1,4 @@
-import type { PluginRem as Rem, RichTextInterface, RNPlugin } from '@remnote/plugin-sdk';
+import { BuiltInPowerupCodes, type PluginRem as Rem, type RichTextInterface, type RNPlugin } from '@remnote/plugin-sdk';
 
 export const SETTING_API_URL = 'api-url';
 export const SETTING_TOKEN = 'token';
@@ -16,6 +16,8 @@ export interface ReservatorioCard {
   card_type: CardType;
   card_front: string;
   card_back: string;
+  /** Detalhe extra escrito no app: vira filho(s) "Extra Card Detail" (/ecd). */
+  card_extra?: string;
   topic: string | null;
 }
 
@@ -131,6 +133,24 @@ async function addListChildren(plugin: RNPlugin, rem: Rem, items: string[]) {
  *  BACKWARD       "Nome << Descrição"  ou  "Nome <<<" + itens
  */
 export async function createCardRem(plugin: RNPlugin, parent: Rem, card: ReservatorioCard): Promise<Rem> {
+  const rem = await createCardBody(plugin, parent, card);
+  await addExtraCardDetail(plugin, rem, card.card_extra ?? '');
+  return rem;
+}
+
+/** Cada linha do detalhe extra vira um filho com o powerup Extra Card Detail (igual a digitar /ecd). */
+async function addExtraCardDetail(plugin: RNPlugin, rem: Rem, extra: string) {
+  const lines = extra
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (const line of lines) {
+    const child = await newRem(plugin, rem, toRichText(line));
+    await child.addPowerup(BuiltInPowerupCodes.ExtraCardDetail);
+  }
+}
+
+async function createCardBody(plugin: RNPlugin, parent: Rem, card: ReservatorioCard): Promise<Rem> {
   const front = card.card_front.trim();
   const back = card.card_back.trim();
   const rem = await newRem(plugin, parent, toRichText(front));
