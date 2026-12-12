@@ -140,6 +140,17 @@ export async function queueSuggestions(
   return created.length;
 }
 
+/**
+ * Texto simples de um Rem sem usar plugin.richText.toString: essa função do RemNote recusa
+ * alguns textos (ex.: com referências ou formatação especial) e dava "Invalid input".
+ */
+function plainText(rich: unknown): string {
+  if (!Array.isArray(rich)) return '';
+  return rich
+    .map((el) => (typeof el === 'string' ? el : el && typeof el === 'object' && 'text' in el ? String((el as { text?: unknown }).text ?? '') : ''))
+    .join('');
+}
+
 /** Move o cartão para o lugar escolhido (criando o tópico novo, se for o caso). */
 export async function moveCard(
   plugin: RNPlugin,
@@ -157,7 +168,7 @@ export async function moveCard(
     const children = await parent.getChildrenRem();
     let topic = undefined;
     for (const child of children) {
-      const text = child.text ? await plugin.richText.toString(child.text) : '';
+      const text = plainText(child.text);
       if (text.trim().toLowerCase() === target.newTopic.trim().toLowerCase()) topic = child;
     }
     if (!topic) {
