@@ -8,6 +8,8 @@ Personal (unlisted) plugin that imports the flashcards I approve in my own study
 - Every 20 seconds while RemNote is open (can be turned off in the settings), it asks my app for
   approved flashcards that were not imported yet and creates them in a "Reservatório" inbox document,
   using RemNote syntax (`>>`, `{{cloze}}`, `>>>`, `<<`, `<<<`).
+- If I wrote an extra note for the card in the app, it is added under the card as an "Extra Card Detail"
+  child (the same as typing `/ecd`), so it shows when the card is flipped.
 - After creating a card, it tells the app the card was imported, so it is never imported twice.
 - Optional "smart placement": it suggests where each new card belongs in my notes and opens a popup
   so I can confirm, pick another place, or leave it in the inbox. Nothing is moved without my confirmation.
