@@ -56,6 +56,10 @@ async function onActivate(plugin: ReactRNPlugin) {
     dimensions: { height: 'auto', width: 680 },
   });
 
+  await plugin.app.registerWidget('reservatorio_imported', WidgetLocation.Popup, {
+    dimensions: { height: 'auto', width: 420 },
+  });
+
   await plugin.settings.registerStringSetting({
     id: SETTING_API_URL,
     title: 'Endereço do Reservatório',

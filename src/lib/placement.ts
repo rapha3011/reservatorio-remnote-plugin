@@ -3,6 +3,16 @@ import { buildIndex, findCandidates, type KnowledgeIndex } from './knowledge-ind
 import { call, findOrCreateDestination, getConfig, importCards, SETTING_SMART, type ReservatorioCard } from './reservatorio';
 
 const PENDING_KEY = 'pending-placements';
+export const LAST_IMPORT_KEY = 'last-import';
+
+/** Resumo da última importação, para o aviso de "deu certo". */
+export interface LastImport {
+  count: number;
+  failed: number;
+  destino: string;
+  fronts: string[];
+  at: number;
+}
 const EXAMPLES_KEY = 'placement-examples';
 const INDEX_MAX_AGE_MS = 30 * 60 * 1000;
 
@@ -165,10 +175,21 @@ export async function moveCard(
 /** Importa os aprovados e, se a sugestão por IA estiver ligada, abre a janela de conferência. */
 export async function importAndPlace(plugin: RNPlugin) {
   const result = await importCards(plugin);
+  if (result.createdCards.length === 0) return result;
+  const summary: LastImport = {
+    count: result.created,
+    failed: result.failed,
+    destino: result.destino,
+    fronts: result.createdCards.map((c) => c.card.card_front.slice(0, 120)),
+    at: Date.now(),
+  };
+  await plugin.storage.setSession(LAST_IMPORT_KEY, summary);
   const smart = (await plugin.settings.getSetting<boolean>(SETTING_SMART)) !== false;
-  if (smart && result.createdCards.length > 0) {
+  if (smart) {
     await queueSuggestions(plugin, result.createdCards);
-    await openReview(plugin);
+    await openReview(plugin); // a janela de conferência já mostra o aviso de "importado"
+  } else {
+    await plugin.widget.openPopup('reservatorio_imported').catch(() => undefined);
   }
   return result;
 }

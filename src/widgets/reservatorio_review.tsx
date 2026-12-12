@@ -1,7 +1,17 @@
 import { renderWidget, usePlugin } from '@remnote/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { searchPlaces, type KnowledgeIndex } from '../lib/knowledge-index';
-import { getIndex, getPending, moveCard, rememberCorrection, setPending, type PendingPlacement } from '../lib/placement';
+import {
+  getIndex,
+  getPending,
+  LAST_IMPORT_KEY,
+  moveCard,
+  rememberCorrection,
+  setPending,
+  type LastImport,
+  type PendingPlacement,
+} from '../lib/placement';
+import { ImportedBanner } from '../components/imported_banner';
 
 const CONF_LABEL = { high: 'certeza alta', medium: 'provável', low: 'chute' } as const;
 const CONF_COLOR = { high: '#059669', medium: '#d97706', low: '#dc2626' } as const;
@@ -125,9 +135,13 @@ function Review() {
   const [items, setItems] = useState<PendingPlacement[] | null>(null);
   const [index, setIndex] = useState<KnowledgeIndex | null>(null);
   const [busy, setBusy] = useState(false);
+  const [lastImport, setLastImport] = useState<LastImport | null>(null);
 
   useEffect(() => {
     getPending(plugin).then(setItems);
+    plugin.storage.getSession<LastImport>(LAST_IMPORT_KEY).then((li) => {
+      if (li && Date.now() - li.at < 10 * 60 * 1000) setLastImport(li);
+    });
     getIndex(plugin).then(setIndex).catch(() => setIndex(null));
   }, [plugin]);
 
@@ -164,6 +178,7 @@ function Review() {
           Fechar
         </button>
       </div>
+      {lastImport && <ImportedBanner info={lastImport} />}
       <p style={{ margin: '6px 0 4px', opacity: 0.75, fontSize: 13 }}>
         Confira onde cada cartão vai ficar nos seus resumos. Enquanto não confirmar, eles ficam na caixa de entrada.
       </p>
