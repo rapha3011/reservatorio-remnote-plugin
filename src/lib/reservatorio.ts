@@ -5,6 +5,7 @@ export const SETTING_TOKEN = 'token';
 export const SETTING_DESTINO = 'destino';
 export const SETTING_AUTO = 'auto-import';
 export const SETTING_SMART = 'smart-placement';
+export const SETTING_QUESTION = 'show-question';
 export const DEFAULT_API_URL = 'https://reservatorio-estudos-28nm.vercel.app';
 export const DEFAULT_DESTINO = 'Reservatório';
 const SENT_KEY = 'sent-ids';
@@ -18,6 +19,10 @@ export interface ReservatorioCard {
   card_back: string;
   /** Detalhe extra escrito no app: vira filho(s) "Extra Card Detail" (/ecd). */
   card_extra?: string;
+  /** Prints da questão: caminhos no app, sem prazo de validade. */
+  question_images?: string[];
+  /** Texto da questão, usado quando não há print. */
+  question_text?: string;
   topic: string | null;
 }
 
@@ -68,15 +73,19 @@ function newClozeId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** "PA grave: {{160x110}}" → ["PA grave: ", {cloze "160x110"}] */
+/**
+ * "PA grave: {{160x110}}" → ["PA grave: ", {cloze "160x110"}]
+ * Os trechos ocultos de um mesmo texto dividem o id: somem juntos, num cartão só.
+ */
 export function toRichText(text: string): RichTextInterface {
   const parts: RichTextInterface = [];
+  const clozeId = newClozeId();
   const pattern = /\{\{(.+?)\}\}/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const index = match.index ?? 0;
     if (index > last) parts.push(text.slice(last, index));
-    parts.push({ i: 'm', text: match[1], cId: newClozeId() } as RichTextInterface[number]);
+    parts.push({ i: 'm', text: match[1], cId: clozeId } as RichTextInterface[number]);
     last = index + match[0].length;
   }
   if (last < text.length) parts.push(text.slice(last));
@@ -140,7 +149,9 @@ async function addListChildren(plugin: RNPlugin, rem: Rem, items: string[]) {
 export async function createCardRem(
   plugin: RNPlugin,
   parent: Rem,
-  card: ReservatorioCard
+  card: ReservatorioCard,
+  /** Endereço do app, para montar o link das imagens; null = não mostrar a questão. */
+  questionBaseUrl: string | null = null
 ): Promise<{ rem: Rem; incomplete: boolean }> {
   const rem = await newRem(plugin, parent, toRichText(card.card_front.trim()));
   try {
@@ -158,6 +169,7 @@ export async function createCardRem(
   }
   try {
     await addExtraCardDetail(plugin, rem, card.card_extra ?? '');
+    if (questionBaseUrl !== null) await addQuestion(plugin, rem, card, questionBaseUrl);
   } catch (error) {
     // O cartão em si está pronto; só faltou o detalhe extra.
     console.error('[Reservatório] detalhe extra não entrou', card.id, error);
@@ -173,9 +185,53 @@ async function addExtraCardDetail(plugin: RNPlugin, rem: Rem, extra: string) {
     .map((line) => line.trim())
     .filter(Boolean);
   for (const line of lines) {
-    const child = await newRem(plugin, rem, toRichText(line));
-    await child.addPowerup(BuiltInPowerupCodes.ExtraCardDetail);
+    await addDetail(plugin, rem, toRichText(line));
   }
+}
+
+async function addDetail(plugin: RNPlugin, rem: Rem, text: RichTextInterface) {
+  const child = await newRem(plugin, rem, text);
+  await child.addPowerup(BuiltInPowerupCodes.ExtraCardDetail);
+}
+
+const QUESTION_TEXT_MAX = 3000;
+
+/** A questão que deu origem ao cartão: cada print vira um detalhe extra; sem print, vai o texto. */
+async function addQuestion(plugin: RNPlugin, rem: Rem, card: ReservatorioCard, baseUrl: string) {
+  const images = card.question_images ?? [];
+  for (const path of images) {
+    const url = `${baseUrl}${path}`;
+    await addDetail(plugin, rem, [{ i: 'i', url, ...(await displaySize(url)) }]);
+  }
+  const text = (card.question_text ?? '').trim();
+  if (images.length === 0 && text) {
+    const short = text.length > QUESTION_TEXT_MAX ? `${text.slice(0, QUESTION_TEXT_MAX).trimEnd()}…` : text;
+    await addDetail(plugin, rem, [`Questão: ${short}`]);
+  }
+}
+
+const IMAGE_MAX_WIDTH = 600;
+const IMAGE_MAX_HEIGHT = 800;
+const IMAGE_TIMEOUT_MS = 10_000;
+
+/** Tamanho que cabe no cartão sem distorcer. Sem conseguir medir, deixa o RemNote decidir. */
+function displaySize(url: string): Promise<{ width?: number; height?: number }> {
+  if (typeof Image === 'undefined') return Promise.resolve({});
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({}), IMAGE_TIMEOUT_MS);
+    const image = new Image();
+    image.onload = () => {
+      clearTimeout(timer);
+      const { naturalWidth: w, naturalHeight: h } = image;
+      const scale = Math.min(1, IMAGE_MAX_WIDTH / w, IMAGE_MAX_HEIGHT / h);
+      resolve(w && h ? { width: Math.round(w * scale), height: Math.round(h * scale) } : {});
+    };
+    image.onerror = () => {
+      clearTimeout(timer);
+      resolve({});
+    };
+    image.src = url;
+  });
 }
 
 async function fillCardBody(plugin: RNPlugin, rem: Rem, card: ReservatorioCard): Promise<void> {
@@ -231,13 +287,19 @@ export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
   if (cards.length === 0) return { created: 0, skipped: 0, failed: 0, incomplete: 0, destino: config.destino, createdCards: [] };
 
   const parent = toCreate.length ? await findOrCreateDestination(plugin, config.destino) : null;
+  const showQuestion = (await plugin.settings.getSetting<boolean>(SETTING_QUESTION)) !== false;
   const createdIds: string[] = [];
   const createdCards: ImportResult['createdCards'] = [];
   let failed = 0;
   let incomplete = 0;
   for (const card of toCreate) {
     try {
-      const { rem, incomplete: missingPart } = await createCardRem(plugin, parent!, card);
+      const { rem, incomplete: missingPart } = await createCardRem(
+        plugin,
+        parent!,
+        card,
+        showQuestion ? config.baseUrl : null
+      );
       if (missingPart) incomplete += 1;
       createdIds.push(card.id);
       createdCards.push({ remId: rem._id, card });

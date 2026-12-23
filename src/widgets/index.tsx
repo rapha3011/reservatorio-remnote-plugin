@@ -6,6 +6,7 @@ import {
   SETTING_API_URL,
   SETTING_AUTO,
   SETTING_DESTINO,
+  SETTING_QUESTION,
   SETTING_SMART,
   SETTING_TOKEN,
 } from '../lib/reservatorio';
@@ -37,6 +38,13 @@ async function onActivate(plugin: ReactRNPlugin) {
     id: SETTING_SMART,
     title: 'Sugerir o lugar certo nos meus resumos',
     description: 'A IA procura nos seus documentos o tópico mais adequado para cada cartão e pede sua confirmação.',
+    defaultValue: true,
+  });
+
+  await plugin.settings.registerBooleanSetting({
+    id: SETTING_QUESTION,
+    title: 'Mostrar a questão no verso do cartão',
+    description: 'Ao virar o cartão, mostra a imagem (ou o texto) da questão que deu origem a ele, como Extra Card Detail.',
     defaultValue: true,
   });
 
