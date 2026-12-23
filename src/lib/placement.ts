@@ -9,6 +9,7 @@ export const LAST_IMPORT_KEY = 'last-import';
 export interface LastImport {
   count: number;
   failed: number;
+  incomplete?: number;
   destino: string;
   fronts: string[];
   at: number;
@@ -190,6 +191,7 @@ export async function importAndPlace(plugin: RNPlugin) {
   const summary: LastImport = {
     count: result.created,
     failed: result.failed,
+    incomplete: result.incomplete,
     destino: result.destino,
     fronts: result.createdCards.map((c) => c.card.card_front.slice(0, 120)),
     at: Date.now(),

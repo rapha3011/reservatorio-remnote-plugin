@@ -113,8 +113,13 @@ export async function findOrCreateDestination(plugin: RNPlugin, name: string): P
 async function newRem(plugin: RNPlugin, parent: Rem, text: RichTextInterface): Promise<Rem> {
   const rem = await plugin.rem.createRem();
   if (!rem) throw new Error('O RemNote não deixou criar o cartão.');
-  await rem.setText(text);
-  await rem.setParent(parent);
+  try {
+    await rem.setText(text);
+    await rem.setParent(parent);
+  } catch (error) {
+    await rem.remove().catch(() => undefined); // não deixa um Rem solto a cada tentativa
+    throw error;
+  }
   return rem;
 }
 
@@ -132,10 +137,33 @@ async function addListChildren(plugin: RNPlugin, rem: Rem, items: string[]) {
  *  MULTILINE      "Frente >>>" + itens
  *  BACKWARD       "Nome << Descrição"  ou  "Nome <<<" + itens
  */
-export async function createCardRem(plugin: RNPlugin, parent: Rem, card: ReservatorioCard): Promise<Rem> {
-  const rem = await createCardBody(plugin, parent, card);
-  await addExtraCardDetail(plugin, rem, card.card_extra ?? '');
-  return rem;
+export async function createCardRem(
+  plugin: RNPlugin,
+  parent: Rem,
+  card: ReservatorioCard
+): Promise<{ rem: Rem; incomplete: boolean }> {
+  const rem = await newRem(plugin, parent, toRichText(card.card_front.trim()));
+  try {
+    await fillCardBody(plugin, rem, card);
+  } catch (error) {
+    // Cartão pela metade: apaga para a próxima tentativa começar do zero, sem repetir.
+    try {
+      await rem.remove();
+    } catch (removeError) {
+      // Não deu para apagar: fica no RemNote e conta como criado, senão viraria outro a cada tentativa.
+      console.error('[Reservatório] cartão ficou incompleto', card.id, error, removeError);
+      return { rem, incomplete: true };
+    }
+    throw error;
+  }
+  try {
+    await addExtraCardDetail(plugin, rem, card.card_extra ?? '');
+  } catch (error) {
+    // O cartão em si está pronto; só faltou o detalhe extra.
+    console.error('[Reservatório] detalhe extra não entrou', card.id, error);
+    return { rem, incomplete: true };
+  }
+  return { rem, incomplete: false };
 }
 
 /** Cada linha do detalhe extra vira um filho com o powerup Extra Card Detail (igual a digitar /ecd). */
@@ -150,18 +178,16 @@ async function addExtraCardDetail(plugin: RNPlugin, rem: Rem, extra: string) {
   }
 }
 
-async function createCardBody(plugin: RNPlugin, parent: Rem, card: ReservatorioCard): Promise<Rem> {
-  const front = card.card_front.trim();
+async function fillCardBody(plugin: RNPlugin, rem: Rem, card: ReservatorioCard): Promise<void> {
   const back = card.card_back.trim();
-  const rem = await newRem(plugin, parent, toRichText(front));
 
   switch (card.card_type) {
     case 'CLOZE':
-      return rem;
+      return;
     case 'MULTILINE': {
       await addListChildren(plugin, rem, listItems(back));
       await rem.setPracticeDirection('forward');
-      return rem;
+      return;
     }
     case 'BACKWARD': {
       const items = listItems(back);
@@ -171,12 +197,12 @@ async function createCardBody(plugin: RNPlugin, parent: Rem, card: ReservatorioC
         await addListChildren(plugin, rem, items);
       }
       await rem.setPracticeDirection('backward');
-      return rem;
+      return;
     }
     default: {
       await rem.setBackText(toRichText(back));
       await rem.setPracticeDirection('forward');
-      return rem;
+      return;
     }
   }
 }
@@ -186,6 +212,8 @@ export interface ImportResult {
   skipped: number;
   destino: string;
   failed: number;
+  /** Entraram no RemNote, mas falta uma parte (ex.: o detalhe extra). */
+  incomplete: number;
   /** Cartões criados nesta rodada (para sugerir o lugar certo depois). */
   createdCards: Array<{ remId: string; card: ReservatorioCard }>;
 }
@@ -200,15 +228,17 @@ export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
   const toCreate = cards.filter((c) => !alreadySent.has(c.id));
   const skippedIds = cards.filter((c) => alreadySent.has(c.id)).map((c) => c.id);
 
-  if (cards.length === 0) return { created: 0, skipped: 0, failed: 0, destino: config.destino, createdCards: [] };
+  if (cards.length === 0) return { created: 0, skipped: 0, failed: 0, incomplete: 0, destino: config.destino, createdCards: [] };
 
   const parent = toCreate.length ? await findOrCreateDestination(plugin, config.destino) : null;
   const createdIds: string[] = [];
   const createdCards: ImportResult['createdCards'] = [];
   let failed = 0;
+  let incomplete = 0;
   for (const card of toCreate) {
     try {
-      const rem = await createCardRem(plugin, parent!, card);
+      const { rem, incomplete: missingPart } = await createCardRem(plugin, parent!, card);
+      if (missingPart) incomplete += 1;
       createdIds.push(card.id);
       createdCards.push({ remId: rem._id, card });
       alreadySent.add(card.id);
@@ -227,7 +257,7 @@ export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
     });
   }
 
-  return { created: createdIds.length, skipped: skippedIds.length, failed, destino: config.destino, createdCards };
+  return { created: createdIds.length, skipped: skippedIds.length, failed, incomplete, destino: config.destino, createdCards };
 }
 
 export function describeResult(result: ImportResult): string {
@@ -236,5 +266,6 @@ export function describeResult(result: ImportResult): string {
   }
   const parts = [`${result.created} cartão(ões) criado(s) em "${result.destino}".`];
   if (result.failed) parts.push(`${result.failed} falharam (continuam no Reservatório).`);
+  if (result.incomplete) parts.push(`${result.incomplete} incompleto(s): confira o verso e o detalhe extra.`);
   return parts.join(' ');
 }
