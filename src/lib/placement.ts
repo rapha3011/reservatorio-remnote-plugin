@@ -1,5 +1,5 @@
 import type { RNPlugin } from '@remnote/plugin-sdk';
-import { buildIndex, findCandidates, type KnowledgeIndex } from './knowledge-index';
+import { buildIndex, findCandidates, isPlainRem, normalize, stems, topicParts, type KnowledgeIndex } from './knowledge-index';
 import { call, findOrCreateDestination, getConfig, importCards, SETTING_SMART, type ReservatorioCard } from './reservatorio';
 
 const PENDING_KEY = 'pending-placements';
@@ -15,7 +15,11 @@ export interface LastImport {
   at: number;
 }
 const EXAMPLES_KEY = 'placement-examples';
-const INDEX_MAX_AGE_MS = 30 * 60 * 1000;
+// Curto: um tópico recém-criado nos resumos precisa aparecer entre as opções.
+const INDEX_MAX_AGE_MS = 5 * 60 * 1000;
+const MAX_CANDIDATES = 25;
+const MAX_EXAMPLES_STORED = 100;
+const MAX_EXAMPLES_SENT = 20;
 
 export interface Suggestion {
   targetId: string | null;
@@ -33,12 +37,17 @@ export interface PendingPlacement {
   back: string;
   topic: string | null;
   suggestion: Suggestion | null;
+  /** A IA não respondeu (diferente de "não achei lugar"): vale tentar de novo. */
+  failed?: boolean;
   createdAt: number;
 }
 
 export interface PlacementExample {
   card: string;
   path: string;
+  /** Ausentes nos exemplos guardados até a versão 1.4.0. */
+  topic?: string | null;
+  targetId?: string;
 }
 
 let cachedIndex: KnowledgeIndex | null = null;
@@ -63,20 +72,68 @@ export async function getExamples(plugin: RNPlugin): Promise<PlacementExample[]>
   return (await plugin.storage.getSynced<PlacementExample[]>(EXAMPLES_KEY)) ?? [];
 }
 
-/** Guarda onde você colocou um cartão quando corrigiu a sugestão: vira exemplo para a IA. */
-export async function rememberCorrection(plugin: RNPlugin, front: string, path: string): Promise<void> {
+/** Guarda onde você colocou um cartão (confirmando ou corrigindo): vira exemplo para os próximos. */
+export async function rememberPlacement(
+  plugin: RNPlugin,
+  item: Pick<PendingPlacement, 'front' | 'topic'>,
+  place: { id: string; path: string }
+): Promise<void> {
   const list = await getExamples(plugin);
-  list.push({ card: front.slice(0, 200), path: path.slice(0, 400) });
-  await plugin.storage.setSynced(EXAMPLES_KEY, list.slice(-20));
+  list.push({ card: item.front.slice(0, 200), path: place.path.slice(0, 400), topic: item.topic, targetId: place.id });
+  await plugin.storage.setSynced(EXAMPLES_KEY, list.slice(-MAX_EXAMPLES_STORED));
+}
+
+const leafOf = (topic: string | null | undefined) => normalize(topicParts(topic ?? null).pop() ?? '');
+
+/** Os exemplos mais parecidos com o cartão primeiro; entre iguais, os mais recentes. */
+export function relevantExamples(
+  examples: PlacementExample[],
+  card: { front: string; topic: string | null }
+): { sent: PlacementExample[]; knownIds: string[] } {
+  const wanted = new Set(stems(`${card.front} ${topicParts(card.topic).pop() ?? ''}`));
+  const leaf = leafOf(card.topic);
+  const sameTopic = (ex: PlacementExample) => leaf !== '' && leafOf(ex.topic) === leaf;
+  const score = (ex: PlacementExample) =>
+    new Set(stems(`${ex.card} ${ex.path}`).filter((s) => wanted.has(s))).size + (sameTopic(ex) ? 5 : 0);
+  const sent = [...examples]
+    .reverse()
+    .map((ex) => ({ ex, score: score(ex) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, MAX_EXAMPLES_SENT)
+    .map(({ ex }) => ex);
+  const knownIds = [...new Set(sent.filter(sameTopic).flatMap((ex) => (ex.targetId ? [ex.targetId] : [])))].slice(0, 5);
+  return { sent, knownIds };
+}
+
+/** Tira da lista o que tem filhos mas não é tópico: cartões de lista e peças internas do RemNote. */
+async function isPlace(plugin: RNPlugin, id: string): Promise<boolean> {
+  try {
+    const rem = await plugin.rem.findOne(id);
+    if (!rem) return false;
+    if ((await rem.isPowerup()) || (await rem.isPowerupProperty()) || (await rem.isSlot())) return false;
+    if (!isPlainRem(rem)) return true;
+    const [first] = await rem.getChildrenRem();
+    return !(first && (await first.isCardItem()));
+  } catch {
+    return true; // sem conseguir conferir, deixa a escolha para você
+  }
 }
 
 async function suggestOne(
   plugin: RNPlugin,
   index: KnowledgeIndex,
-  card: ReservatorioCard,
+  card: Pick<ReservatorioCard, 'card_front' | 'card_back' | 'topic'>,
   examples: PlacementExample[]
 ): Promise<Suggestion | null> {
-  const candidates = findCandidates(index, { front: card.card_front, back: card.card_back, topic: card.topic });
+  const { sent, knownIds } = relevantExamples(examples, { front: card.card_front, topic: card.topic });
+  const found = findCandidates(
+    index,
+    { front: card.card_front, back: card.card_back, topic: card.topic },
+    MAX_CANDIDATES + 15,
+    knownIds
+  );
+  const usable = await Promise.all(found.map((c) => isPlace(plugin, c.id)));
+  const candidates = found.filter((_, i) => usable[i]).slice(0, MAX_CANDIDATES);
   if (candidates.length === 0) return null;
   const config = await getConfig(plugin);
   const result = await call<{
@@ -88,8 +145,8 @@ async function suggestOne(
     method: 'POST',
     body: JSON.stringify({
       card: { front: card.card_front.slice(0, 2000), back: card.card_back.slice(0, 4000), topic: card.topic },
-      candidates,
-      examples,
+      candidates: candidates.map((c) => ({ id: c.id, path: c.path.slice(-600) })),
+      examples: sent.map(({ card: text, path }) => ({ card: text, path })),
     }),
   });
   const pathOf = (id: string | null) => (id ? index.byId.get(id)?.path ?? null : null);
@@ -120,10 +177,12 @@ export async function queueSuggestions(
   const pending = await getPending(plugin);
   for (const { remId, card } of created) {
     let suggestion: Suggestion | null = null;
+    let failed = !index;
     if (index) {
       try {
         suggestion = await suggestOne(plugin, index, card, examples);
       } catch (error) {
+        failed = true;
         console.error('[Reservatório] falha ao sugerir lugar', card.id, error);
       }
     }
@@ -134,11 +193,36 @@ export async function queueSuggestions(
       back: card.card_back,
       topic: card.topic,
       suggestion,
+      ...(failed ? { failed } : {}),
       createdAt: Date.now(),
     });
   }
   await setPending(plugin, pending);
   return created.length;
+}
+
+/** Pede de novo o lugar dos cartões em que a IA não respondeu. Devolve a lista atualizada. */
+export async function retryFailed(plugin: RNPlugin): Promise<PendingPlacement[]> {
+  const waiting = (await getPending(plugin)).filter((p) => p.failed);
+  if (waiting.length === 0) return getPending(plugin);
+  const index = await getIndex(plugin);
+  const examples = await getExamples(plugin);
+  const answers = new Map<string, Suggestion | null>();
+  for (const item of waiting) {
+    try {
+      const card = { card_front: item.front, card_back: item.back, topic: item.topic };
+      answers.set(item.remId, await suggestOne(plugin, index, card, examples));
+    } catch (error) {
+      console.error('[Reservatório] a IA continua sem responder', item.cardId, error);
+      break; // os outros também falhariam
+    }
+  }
+  // Relê a lista: você pode ter resolvido algum cartão enquanto a IA pensava.
+  const list = (await getPending(plugin)).map((p) =>
+    answers.has(p.remId) ? { ...p, suggestion: answers.get(p.remId) ?? null, failed: false } : p
+  );
+  await setPending(plugin, list);
+  return list;
 }
 
 /**
@@ -152,14 +236,14 @@ function plainText(rich: unknown): string {
     .join('');
 }
 
-/** Move o cartão para o lugar escolhido (criando o tópico novo, se for o caso). */
+/** Move o cartão para o lugar escolhido (criando o tópico novo, se for o caso) e devolve o id do lugar. */
 export async function moveCard(
   plugin: RNPlugin,
   item: PendingPlacement,
   target: { id: string } | { newTopic: string; parentId: string | null }
-): Promise<boolean> {
+): Promise<string | null> {
   const rem = await plugin.rem.findOne(item.remId);
-  if (!rem) return false; // apagado à mão: só sai da lista
+  if (!rem) return null; // apagado à mão: só sai da lista
   let targetId: string;
   if ('id' in target) {
     targetId = target.id;
@@ -170,7 +254,7 @@ export async function moveCard(
     let topic = undefined;
     for (const child of children) {
       const text = plainText(child.text);
-      if (text.trim().toLowerCase() === target.newTopic.trim().toLowerCase()) topic = child;
+      if (normalize(text).trim() === normalize(target.newTopic).trim()) topic = child;
     }
     if (!topic) {
       topic = await plugin.rem.createRem();
@@ -181,7 +265,33 @@ export async function moveCard(
     targetId = topic._id;
   }
   await rem.setParent(targetId);
-  return true;
+  return targetId;
+}
+
+/** Aceita a sugestão e aprende com ela. */
+export async function confirmSuggestion(plugin: RNPlugin, item: PendingPlacement): Promise<void> {
+  const s = item.suggestion;
+  if (s?.targetId) {
+    const id = await moveCard(plugin, item, { id: s.targetId });
+    if (id && s.targetPath) await rememberPlacement(plugin, item, { id, path: s.targetPath });
+  } else if (s?.newTopic) {
+    const id = await moveCard(plugin, item, { newTopic: s.newTopic.name, parentId: s.newTopic.parentId });
+    if (id) await rememberPlacement(plugin, item, { id, path: `${s.newTopic.parentPath ?? ''} > ${s.newTopic.name}` });
+  }
+}
+
+/** Nome do tema usado para separar os cartões que ficam na caixa de entrada. */
+export function inboxTopic(item: Pick<PendingPlacement, 'topic'>): string | null {
+  return topicParts(item.topic).pop() ?? null;
+}
+
+/** Deixa na caixa de entrada, dentro do tema dele, em vez de solto numa lista única. */
+export async function keepInInbox(plugin: RNPlugin, item: PendingPlacement): Promise<void> {
+  const topic = inboxTopic(item);
+  if (!topic) return;
+  const { destino } = await getConfig(plugin);
+  const inbox = await findOrCreateDestination(plugin, destino);
+  await moveCard(plugin, item, { newTopic: topic, parentId: inbox._id });
 }
 
 /** Importa os aprovados e, se a sugestão por IA estiver ligada, abre a janela de conferência. */
