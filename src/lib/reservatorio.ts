@@ -73,15 +73,19 @@ function newClozeId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** "PA grave: {{160x110}}" → ["PA grave: ", {cloze "160x110"}] */
+/**
+ * "PA grave: {{160x110}}" → ["PA grave: ", {cloze "160x110"}]
+ * Os trechos ocultos de um mesmo texto dividem o id: somem juntos, num cartão só.
+ */
 export function toRichText(text: string): RichTextInterface {
   const parts: RichTextInterface = [];
+  const clozeId = newClozeId();
   const pattern = /\{\{(.+?)\}\}/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const index = match.index ?? 0;
     if (index > last) parts.push(text.slice(last, index));
-    parts.push({ i: 'm', text: match[1], cId: newClozeId() } as RichTextInterface[number]);
+    parts.push({ i: 'm', text: match[1], cId: clozeId } as RichTextInterface[number]);
     last = index + match[0].length;
   }
   if (last < text.length) parts.push(text.slice(last));
