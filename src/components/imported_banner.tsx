@@ -22,6 +22,11 @@ export function ImportedBanner({ info, showList = false }: { info: LastImport; s
           ⚠️ {info.failed} não {info.failed === 1 ? 'entrou' : 'entraram'}. Continuam no Reservatório e vou tentar de novo.
         </div>
       )}
+      {(info.incomplete ?? 0) > 0 && (
+        <div style={{ fontSize: 13, color: '#dc2626', marginTop: 4 }}>
+          ⚠️ {info.incomplete} {info.incomplete === 1 ? 'entrou incompleto' : 'entraram incompletos'}. Confira o verso e o detalhe extra.
+        </div>
+      )}
       {showList && (
         <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 13 }}>
           {info.fronts.map((f, i) => (
