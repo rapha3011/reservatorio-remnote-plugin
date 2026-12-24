@@ -12,6 +12,10 @@ export interface IndexNode {
   depth: number;
   ownStems: Set<string>;
   pathStems: Set<string>;
+  /** Siglas no título ("TVC"). */
+  acronyms: string[];
+  /** Iniciais do título inteiro ("Trombose venosa cerebral" → tvc). */
+  fullInitials: string;
 }
 
 export interface KnowledgeIndex {
@@ -35,15 +39,61 @@ export function normalize(text: string): string {
     .toLowerCase();
 }
 
-/** Palavras → "radicais" de até 6 letras (tratamento/tratamentos → tratam). */
-export function stems(text: string): string[] {
-  return normalize(text)
-    .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 2 && !STOPWORDS.has(t))
-    .map((t) => t.slice(0, 6));
+const STEM_LENGTH = 9;
+
+/**
+ * Tira plural e vogal final e corta em 9 letras (tratamentos → tratament, cardíaca/cardíaco → cardiac).
+ * Cortar antes disso mistura doenças: hipertensão e hipertireoidismo começam com as mesmas 6 letras.
+ */
+function stem(word: string): string {
+  if (word.length <= 3 || /\d/.test(word)) return word;
+  return word
+    .replace(/(?:oes|aes)$/, 'ao')
+    .replace(/([aeou])is$/, '$1l')
+    .replace(/([rz])es$/, '$1')
+    .replace(/([aeo])s$/, '$1')
+    .replace(/(?<=.{3})[aeo]$/, '')
+    .slice(0, STEM_LENGTH);
 }
 
-function richToPlain(rich: RichTextInterface | undefined, names: Map<string, string>): string {
+function words(text: string): string[] {
+  return normalize(text)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t && !STOPWORDS.has(t));
+}
+
+export function stems(text: string): string[] {
+  return words(text)
+    .filter((t) => t.length >= 2)
+    .map(stem);
+}
+
+/** Iniciais de cada sequência de 3 a 6 palavras: "trombose venosa cerebral" → tvc. */
+function initials(text: string): Set<string> {
+  const letters = words(text)
+    .map((w) => w[0])
+    .join('');
+  const out = new Set<string>();
+  for (let size = 3; size <= 6; size += 1) {
+    for (let i = 0; i + size <= letters.length; i += 1) out.add(letters.slice(i, i + size));
+  }
+  return out;
+}
+
+/** Siglas escritas em maiúsculas (TVC, ICFEP), já em minúsculas para comparar. */
+function acronyms(text: string): string[] {
+  return (text.match(/(?<![\p{L}\p{N}])\p{Lu}{3,6}(?![\p{L}\p{N}])/gu) ?? []).map(normalize);
+}
+
+/** "Clínica Médica → Cardiologia → IC" (ou com " / " e " > ") → partes, da área ao tema. */
+export function topicParts(topic: string | null): string[] {
+  return (topic ?? '')
+    .split(/→|>|\s\/\s/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function richToPlain(rich: RichTextInterface | undefined, names: Map<string, string>): string {
   if (!rich) return '';
   let out = '';
   for (const el of rich as unknown[]) {
@@ -57,7 +107,16 @@ function richToPlain(rich: RichTextInterface | undefined, names: Map<string, str
   return out.replace(/\s+/g, ' ').trim();
 }
 
-function hasCloze(rich: RichTextInterface | undefined): boolean {
+// Tipo comum (nem conceito nem descritor). Conceitos têm verso e também servem de tópico.
+const DEFAULT_REM_TYPE = 0;
+export const isPlainRem = (rem: Rem) => (rem.type ?? DEFAULT_REM_TYPE) === DEFAULT_REM_TYPE;
+
+/** O Rem é um flashcard? Cartões têm filhos (/ecd), mas não são lugar para guardar outros. */
+function isFlashcard(rem: Rem): boolean {
+  return hasCloze(rem.text) || (Boolean(rem.backText?.length) && isPlainRem(rem));
+}
+
+export function hasCloze(rich: RichTextInterface | undefined): boolean {
   return Array.isArray(rich) && rich.some((el) => el && typeof el === 'object' && 'cId' in (el as object));
 }
 
@@ -105,7 +164,7 @@ export async function buildIndex(plugin: RNPlugin, excludeRootId?: string | null
   const df = new Map<string, number>();
   for (const rem of all) {
     if (!rem.children?.length) continue;
-    if (hasCloze(rem.text)) continue;
+    if (isFlashcard(rem)) continue;
     const own = getText(rem._id);
     if (!own || own.length > 70) continue;
     const { path, depth, excluded } = pathOf(rem._id);
@@ -114,7 +173,10 @@ export async function buildIndex(plugin: RNPlugin, excludeRootId?: string | null
     const pathStems = new Set(stems(path));
     if (ownStems.size === 0) continue;
     for (const s of pathStems) df.set(s, (df.get(s) ?? 0) + 1);
-    nodes.push({ id: rem._id, path, own, depth, ownStems, pathStems });
+    const fullInitials = words(own)
+      .map((w) => w[0])
+      .join('');
+    nodes.push({ id: rem._id, path, own, depth, ownStems, pathStems, acronyms: acronyms(own), fullInitials });
     if (nodes.length >= 30000) break;
   }
 
@@ -134,12 +196,18 @@ export async function buildIndex(plugin: RNPlugin, excludeRootId?: string | null
 }
 
 function scoreNode(node: IndexNode, query: Map<string, number>, idf: Map<string, number>): number {
-  let score = 0;
+  let own = 0;
+  let ownHits = 0;
+  let above = 0;
   for (const [s, weight] of query) {
     const w = (idf.get(s) ?? 0) * weight;
-    if (node.ownStems.has(s)) score += 3 * w;
-    else if (node.pathStems.has(s)) score += w;
+    if (node.ownStems.has(s)) {
+      own += 3 * w;
+      ownHits += 1;
+    } else if (node.pathStems.has(s)) above += w;
   }
+  // Título "Cefaleia" vale mais que uma frase comprida que só cita cefaleia.
+  const score = above + own * (0.5 + (0.5 * ownHits) / node.ownStems.size);
   return score > 0 ? score + 0.05 * node.depth : 0;
 }
 
@@ -147,14 +215,29 @@ function scoreNode(node: IndexNode, query: Map<string, number>, idf: Map<string,
 export function findCandidates(
   index: KnowledgeIndex,
   card: { front: string; back: string; topic: string | null },
-  limit = 25
+  limit = 25,
+  /** Lugares onde cartões parecidos já foram guardados: entram sempre, na frente. */
+  knownIds: string[] = []
 ): Array<{ id: string; path: string }> {
+  const text = `${card.front} ${card.back}`;
+  const parts = topicParts(card.topic);
   const query = new Map<string, number>();
-  for (const s of stems(`${card.front} ${card.back}`)) query.set(s, 1);
-  for (const s of stems(card.topic ?? '')) if (!query.has(s)) query.set(s, 0.5);
+  const want = (list: string[], weight: number) => {
+    for (const s of list) query.set(s, Math.max(query.get(s) ?? 0, weight));
+  };
+  want(stems(text), 1);
+  // O tema diz de que doença é o cartão; a grande área só desempata.
+  parts.forEach((part, i) => want(stems(part), i === parts.length - 1 ? 1 : 0.3));
+
+  // "TVC" no cartão acha "Trombose venosa cerebral" nos resumos, e o contrário.
+  const cardAcronyms = acronyms(text);
+  const cardInitials = new Set([text, ...parts].flatMap((t) => [...initials(t)]));
+  const acronymBonus = Math.log(1 + index.nodes.length) * 3;
+  const matchesAcronym = (n: IndexNode) =>
+    cardAcronyms.some((a) => a === n.fullInitials) || n.acronyms.some((a) => cardInitials.has(a));
 
   const scored = index.nodes
-    .map((n) => ({ n, score: scoreNode(n, query, index.idf) }))
+    .map((n) => ({ n, score: scoreNode(n, query, index.idf) + (matchesAcronym(n) ? acronymBonus : 0) }))
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score);
 
@@ -166,6 +249,7 @@ export function findCandidates(
       picked.push(n);
     }
   };
+  for (const id of knownIds) add(index.byId.get(id));
   for (const { n } of scored.slice(0, 12)) add(n);
   for (const { n } of scored.slice(0, 5)) for (const child of index.childrenOf.get(n.id) ?? []) add(index.byId.get(child));
   for (const { n } of scored.slice(12)) add(n);

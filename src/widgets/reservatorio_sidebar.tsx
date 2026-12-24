@@ -1,6 +1,7 @@
 import { renderWidget, usePlugin } from '@remnote/plugin-sdk';
 import { useCallback, useEffect, useState } from 'react';
 import { describeResult, fetchPendingCards, type ReservatorioCard } from '../lib/reservatorio';
+import { openResets } from '../lib/card-reset';
 import { importAndPlace, openReview } from '../lib/placement';
 
 const TYPE_LABEL: Record<string, string> = {
@@ -102,6 +103,10 @@ function ReservatorioSidebar() {
       <div style={{ height: 8 }} />
       <button style={secondary} disabled={busy} onClick={() => openReview(plugin)}>
         Conferir cartões na caixa de entrada
+      </button>
+      <div style={{ height: 8 }} />
+      <button style={secondary} disabled={busy} onClick={() => openResets(plugin)}>
+        Reiniciar cartões que esqueci
       </button>
     </div>
   );

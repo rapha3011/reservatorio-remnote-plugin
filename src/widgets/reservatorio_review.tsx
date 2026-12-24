@@ -2,30 +2,24 @@ import { renderWidget, usePlugin } from '@remnote/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { searchPlaces, type KnowledgeIndex } from '../lib/knowledge-index';
 import {
+  confirmSuggestion,
   getIndex,
   getPending,
+  inboxTopic,
+  keepInInbox,
   LAST_IMPORT_KEY,
   moveCard,
-  rememberCorrection,
+  rememberPlacement,
+  retryFailed,
   setPending,
   type LastImport,
   type PendingPlacement,
 } from '../lib/placement';
+import { btn } from '../components/button';
 import { ImportedBanner } from '../components/imported_banner';
 
 const CONF_LABEL = { high: 'certeza alta', medium: 'provável', low: 'chute' } as const;
 const CONF_COLOR = { high: '#059669', medium: '#d97706', low: '#dc2626' } as const;
-
-const btn = (bg: string, color = 'white'): React.CSSProperties => ({
-  padding: '6px 10px',
-  borderRadius: 6,
-  border: bg === 'transparent' ? '1px solid #9ca3af' : 'none',
-  background: bg,
-  color,
-  fontWeight: 600,
-  fontSize: 13,
-  cursor: 'pointer',
-});
 
 function Item({
   item,
@@ -42,6 +36,7 @@ function Item({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const s = item.suggestion;
+  const topic = inboxTopic(item);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -56,22 +51,19 @@ function Item({
     }
   }
 
-  const confirm = () =>
-    run(async () => {
-      if (s?.targetId) await moveCard(plugin, item, { id: s.targetId });
-      else if (s?.newTopic) await moveCard(plugin, item, { newTopic: s.newTopic.name, parentId: s.newTopic.parentId });
-    });
+  const confirm = () => run(() => confirmSuggestion(plugin, item));
+  const keep = () => run(() => keepInInbox(plugin, item));
 
   const pick = (place: { id: string; path: string }) =>
     run(async () => {
       await moveCard(plugin, item, { id: place.id });
-      await rememberCorrection(plugin, item.front, place.path);
+      await rememberPlacement(plugin, item, place);
     });
 
   const results = index && query.trim().length >= 2 ? searchPlaces(index, query) : [];
   const where = s?.targetPath
     ? s.targetPath
-    : s?.newTopic
+    : s?.newTopic?.parentId
       ? `${s.newTopic.parentPath ?? '?'} > ${s.newTopic.name} (tópico novo)`
       : null;
 
@@ -84,7 +76,10 @@ function Item({
           <>
             📁 {where}{' '}
             {s && <span style={{ color: CONF_COLOR[s.confidence], fontWeight: 600 }}>({CONF_LABEL[s.confidence]})</span>}
+            {s?.reason && <div style={{ opacity: 0.7 }}>{s.reason}</div>}
           </>
+        ) : item.failed ? (
+          <span style={{ color: '#d97706' }}>A IA não respondeu agora. Use &quot;Pedir de novo&quot; no alto ou escolha em &quot;Mudar local&quot;.</span>
         ) : (
           <span style={{ opacity: 0.7 }}>Não achei um bom lugar. Escolha em &quot;Mudar local&quot; ou deixe na caixa.</span>
         )}
@@ -99,8 +94,8 @@ function Item({
         <button style={btn('transparent', 'inherit')} disabled={busy} onClick={() => setChanging(!changing)}>
           Mudar local
         </button>
-        <button style={btn('transparent', 'inherit')} disabled={busy} onClick={() => onDone(true)}>
-          Deixar na caixa
+        <button style={btn('transparent', 'inherit')} disabled={busy} onClick={keep}>
+          {topic ? `Deixar na caixa, em "${topic}"` : 'Deixar na caixa'}
         </button>
       </div>
       {changing && (
@@ -130,6 +125,9 @@ function Item({
   );
 }
 
+const isSure = (i: PendingPlacement) =>
+  i.suggestion?.confidence === 'high' && Boolean(i.suggestion.targetId || i.suggestion.newTopic?.parentId);
+
 function Review() {
   const plugin = usePlugin();
   const [items, setItems] = useState<PendingPlacement[] | null>(null);
@@ -155,11 +153,9 @@ function Review() {
   async function confirmAllHigh() {
     if (!items) return;
     setBusy(true);
-    for (const item of items.filter((i) => i.suggestion?.confidence === 'high' && (i.suggestion.targetId || i.suggestion.newTopic))) {
+    for (const item of items.filter((i) => isSure(i))) {
       try {
-        const s = item.suggestion!;
-        if (s.targetId) await moveCard(plugin, item, { id: s.targetId });
-        else if (s.newTopic) await moveCard(plugin, item, { newTopic: s.newTopic.name, parentId: s.newTopic.parentId });
+        await confirmSuggestion(plugin, item);
         await removeItem(item.remId);
       } catch (error) {
         console.error('[Reservatório] falha ao mover', error);
@@ -168,7 +164,18 @@ function Review() {
     setBusy(false);
   }
 
-  const highCount = items?.filter((i) => i.suggestion?.confidence === 'high').length ?? 0;
+  async function askAgain() {
+    setBusy(true);
+    try {
+      setItems(await retryFailed(plugin));
+    } catch (error) {
+      console.error('[Reservatório] falha ao pedir de novo', error);
+    }
+    setBusy(false);
+  }
+
+  const highCount = items?.filter(isSure).length ?? 0;
+  const failedCount = items?.filter((i) => i.failed).length ?? 0;
 
   return (
     <div style={{ padding: 12, fontSize: 14, lineHeight: 1.35, maxHeight: '95vh', overflowY: 'auto' }}>
@@ -184,6 +191,11 @@ function Review() {
       </p>
       {items === null && <p>Carregando…</p>}
       {items?.length === 0 && <p>Nada para conferir agora.</p>}
+      {failedCount > 0 && (
+        <button style={{ ...btn('#d97706'), margin: '6px 6px 6px 0' }} disabled={busy} onClick={askAgain}>
+          {busy ? 'Aguarde…' : `Pedir de novo à IA (${failedCount})`}
+        </button>
+      )}
       {highCount > 1 && (
         <button style={{ ...btn('#059669'), margin: '6px 0' }} disabled={busy} onClick={confirmAllHigh}>
           Confirmar todos com certeza alta ({highCount})
