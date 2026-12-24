@@ -10,6 +10,7 @@ import {
   SETTING_SMART,
   SETTING_TOKEN,
 } from '../lib/reservatorio';
+import { fetchResetRequests, openResets } from '../lib/card-reset';
 import { getPending, importAndPlace, openReview } from '../lib/placement';
 
 async function onActivate(plugin: ReactRNPlugin) {
@@ -61,6 +62,16 @@ async function onActivate(plugin: ReactRNPlugin) {
   });
 
   await plugin.app.registerWidget('reservatorio_review', WidgetLocation.Popup, {
+    dimensions: { height: 'auto', width: 680 },
+  });
+
+  await plugin.app.registerCommand({
+    id: 'reservatorio-reiniciar',
+    name: 'Reservatório: reiniciar cartões que esqueci',
+    action: () => openResets(plugin),
+  });
+
+  await plugin.app.registerWidget('reservatorio_reset', WidgetLocation.Popup, {
     dimensions: { height: 'auto', width: 680 },
   });
 
@@ -125,6 +136,8 @@ async function autoImport(plugin: ReactRNPlugin) {
     const result = await importAndPlace(plugin);
     lastError = '';
     if (result.created > 0 || result.failed > 0) await plugin.app.toast(describeResult(result));
+    // Uma janela por vez: se a de cartões novos acabou de abrir, o reinício espera a próxima conferida.
+    if (result.created === 0) await announceResets(plugin);
   } catch (error) {
     // Mostra cada erro diferente só uma vez, para não encher a tela de avisos.
     const message = error instanceof Error ? error.message : 'Erro ao importar.';
@@ -134,6 +147,23 @@ async function autoImport(plugin: ReactRNPlugin) {
     }
   } finally {
     running = false;
+  }
+}
+
+/** Pedidos já mostrados desde que o RemNote abriu: a janela não volta sozinha a cada 20 segundos. */
+const announced = new Set<string>();
+
+async function announceResets(plugin: ReactRNPlugin) {
+  try {
+    const requests = await fetchResetRequests(plugin);
+    const keys = requests.map((r) => `${r.id} ${r.requested_at}`);
+    if (keys.every((key) => announced.has(key))) return;
+    keys.forEach((key) => announced.add(key));
+    if ((await getPending(plugin)).length === 0) await openResets(plugin);
+    // Com a conferência de cartões novos ainda aberta, só avisa, para não fechar a janela dele.
+    else await plugin.app.toast('Reservatório: há cartão para reiniciar. Abra com Ctrl+K → "Reservatório: reiniciar cartões que esqueci".');
+  } catch (error) {
+    console.error('[Reservatório] não consegui ver os pedidos de reinício', error);
   }
 }
 

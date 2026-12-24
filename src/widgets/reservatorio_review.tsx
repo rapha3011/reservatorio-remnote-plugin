@@ -15,21 +15,11 @@ import {
   type LastImport,
   type PendingPlacement,
 } from '../lib/placement';
+import { btn } from '../components/button';
 import { ImportedBanner } from '../components/imported_banner';
 
 const CONF_LABEL = { high: 'certeza alta', medium: 'provável', low: 'chute' } as const;
 const CONF_COLOR = { high: '#059669', medium: '#d97706', low: '#dc2626' } as const;
-
-const btn = (bg: string, color = 'white'): React.CSSProperties => ({
-  padding: '6px 10px',
-  borderRadius: 6,
-  border: bg === 'transparent' ? '1px solid #9ca3af' : 'none',
-  background: bg,
-  color,
-  fontWeight: 600,
-  fontSize: 13,
-  cursor: 'pointer',
-});
 
 function Item({
   item,

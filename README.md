@@ -15,6 +15,9 @@ Personal (unlisted) plugin that imports the flashcards I approve in my own study
 - After creating a card, it tells the app the card was imported, so it is never imported twice.
 - Optional "smart placement": it suggests where each new card belongs in my notes and opens a popup
   so I can confirm, pick another place, or leave it in the inbox. Nothing is moved without my confirmation.
+- When I miss a question about something I already have a card for, I can ask in the app to reset that card.
+  The plugin looks for it, shows the best matches, and resets only the card I confirm (same as `/reset` on that
+  bullet: descendants are not touched and past reviews stay in the statistics).
 
 ## Data and privacy (third-party service disclosure)
 
@@ -29,13 +32,15 @@ personal token that the user pastes in the settings.
 - If "smart placement" is on, it **sends** the card text plus the names of up to 25 candidate Rems
   (titles of the user's own notes that share words with the card) to the app, which asks Google Gemini
   to choose the best place. Turn the setting off to never send note titles.
+- When I ask to reset a card, and "smart placement" is on, it **sends** the text and location of up to 25 similar
+  cards to the app, which asks Google Gemini which one I forgot. It also reports back the text of the card I reset.
 
 No data goes anywhere else. Without a token the plugin does nothing.
 
 ## Permissions
 
 `All / ReadCreateModifyDelete` is needed to create the inbox document and the cards, to read note titles
-for the placement suggestion, and to move a card to the place the user confirms.
+for the placement suggestion, to move a card to the place the user confirms, and to reset a card the user confirms.
 
 ## Development
 

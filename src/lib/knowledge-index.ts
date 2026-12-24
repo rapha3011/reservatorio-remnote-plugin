@@ -93,7 +93,7 @@ export function topicParts(topic: string | null): string[] {
     .filter(Boolean);
 }
 
-function richToPlain(rich: RichTextInterface | undefined, names: Map<string, string>): string {
+export function richToPlain(rich: RichTextInterface | undefined, names: Map<string, string>): string {
   if (!rich) return '';
   let out = '';
   for (const el of rich as unknown[]) {
@@ -116,7 +116,7 @@ function isFlashcard(rem: Rem): boolean {
   return hasCloze(rem.text) || (Boolean(rem.backText?.length) && isPlainRem(rem));
 }
 
-function hasCloze(rich: RichTextInterface | undefined): boolean {
+export function hasCloze(rich: RichTextInterface | undefined): boolean {
   return Array.isArray(rich) && rich.some((el) => el && typeof el === 'object' && 'cId' in (el as object));
 }
 
