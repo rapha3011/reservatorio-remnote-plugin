@@ -9,6 +9,7 @@ export const SETTING_QUESTION = 'show-question';
 export const DEFAULT_API_URL = 'https://reservatorio-estudos-28nm.vercel.app';
 export const DEFAULT_DESTINO = 'Reservatório';
 const SENT_KEY = 'sent-ids';
+const DOCUMENTS_KEY = 'document-ids';
 
 export type CardType = 'BASIC_FORWARD' | 'MULTILINE' | 'CLOZE' | 'BACKWARD';
 
@@ -24,6 +25,8 @@ export interface ReservatorioCard {
   /** Texto da questão, usado quando não há print. */
   question_text?: string;
   topic: string | null;
+  /** Documento fixo (ex.: "Confusões"): o cartão vai direto para ele, sem procurar lugar nos resumos. */
+  document?: string | null;
 }
 
 export interface Config {
@@ -116,6 +119,21 @@ export async function findOrCreateDestination(plugin: RNPlugin, name: string): P
   if (!rem) throw new Error('O RemNote não deixou criar o Rem de destino.');
   await rem.setText([name]);
   await rem.setIsDocument(true);
+  return rem;
+}
+
+/** Ids dos documentos fixos já usados, por nome. */
+export async function getDocumentIds(plugin: RNPlugin): Promise<Record<string, string>> {
+  return (await plugin.storage.getSynced<Record<string, string>>(DOCUMENTS_KEY)) ?? {};
+}
+
+/** Acha o documento pelo id guardado (ele pode ter sido movido ou renomeado); senão, pelo nome; senão, cria. */
+async function findOrCreateDocument(plugin: RNPlugin, name: string): Promise<Rem> {
+  const ids = await getDocumentIds(plugin);
+  const known = ids[name] ? await plugin.rem.findOne(ids[name]) : undefined;
+  if (known) return known;
+  const rem = await findOrCreateDestination(plugin, name);
+  await plugin.storage.setSynced(DOCUMENTS_KEY, { ...ids, [name]: rem._id });
   return rem;
 }
 
@@ -286,7 +304,16 @@ export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
 
   if (cards.length === 0) return { created: 0, skipped: 0, failed: 0, incomplete: 0, destino: config.destino, createdCards: [] };
 
-  const parent = toCreate.length ? await findOrCreateDestination(plugin, config.destino) : null;
+  // Cada destino é aberto uma vez só, e a caixa de entrada só se algum cartão for para ela.
+  const parents = new Map<string | null, Promise<Rem>>();
+  const parentFor = (document: string | null) => {
+    let parent = parents.get(document);
+    if (!parent) {
+      parent = document ? findOrCreateDocument(plugin, document) : findOrCreateDestination(plugin, config.destino);
+      parents.set(document, parent);
+    }
+    return parent;
+  };
   const showQuestion = (await plugin.settings.getSetting<boolean>(SETTING_QUESTION)) !== false;
   const createdIds: string[] = [];
   const createdCards: ImportResult['createdCards'] = [];
@@ -296,7 +323,7 @@ export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
     try {
       const { rem, incomplete: missingPart } = await createCardRem(
         plugin,
-        parent!,
+        await parentFor(card.document || null),
         card,
         showQuestion ? config.baseUrl : null
       );
@@ -322,11 +349,17 @@ export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
   return { created: createdIds.length, skipped: skippedIds.length, failed, incomplete, destino: config.destino, createdCards };
 }
 
+/** Onde os cartões desta rodada entraram: "Reservatório" e "Confusões". */
+export function placesOf(result: Pick<ImportResult, 'destino' | 'createdCards'>): string {
+  const places = new Set(result.createdCards.map(({ card }) => card.document || result.destino));
+  return [...(places.size ? places : [result.destino])].map((name) => `"${name}"`).join(' e ');
+}
+
 export function describeResult(result: ImportResult): string {
   if (result.created === 0 && result.skipped === 0 && result.failed === 0) {
     return 'Nenhum cartão aprovado esperando no Reservatório.';
   }
-  const parts = [`${result.created} cartão(ões) criado(s) em "${result.destino}".`];
+  const parts = [`${result.created} cartão(ões) criado(s) em ${placesOf(result)}.`];
   if (result.failed) parts.push(`${result.failed} falharam (continuam no Reservatório).`);
   if (result.incomplete) parts.push(`${result.incomplete} incompleto(s): confira o verso e o detalhe extra.`);
   return parts.join(' ');

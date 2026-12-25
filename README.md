@@ -15,6 +15,8 @@ Personal (unlisted) plugin that imports the flashcards I approve in my own study
 - After creating a card, it tells the app the card was imported, so it is never imported twice.
 - Optional "smart placement": it suggests where each new card belongs in my notes and opens a popup
   so I can confirm, pick another place, or leave it in the inbox. Nothing is moved without my confirmation.
+- Cards made from a "mix-up" table (two things I keep confusing) go straight to a single "Confusões" document,
+  with no placement suggestion and no popup to choose a place. If I move or rename that document, the plugin keeps using it.
 - When I miss a question about something I already have a card for, I can ask in the app to reset that card.
   The plugin looks for it, shows the best matches, and resets only the card I confirm (same as `/reset` on that
   bullet: descendants are not touched and past reviews stay in the statistics).
