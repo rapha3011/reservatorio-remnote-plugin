@@ -120,7 +120,7 @@ export function hasCloze(rich: RichTextInterface | undefined): boolean {
   return Array.isArray(rich) && rich.some((el) => el && typeof el === 'object' && 'cId' in (el as object));
 }
 
-export async function buildIndex(plugin: RNPlugin, excludeRootId?: string | null): Promise<KnowledgeIndex> {
+export async function buildIndex(plugin: RNPlugin, excludeRootIds: string[] = []): Promise<KnowledgeIndex> {
   const all: Rem[] = await plugin.rem.getAll();
   const raw = new Map<string, Rem>();
   const names = new Map<string, string>();
@@ -153,7 +153,7 @@ export async function buildIndex(plugin: RNPlugin, excludeRootId?: string | null
       result = {
         path: parent.path ? `${parent.path} > ${own}` : own,
         depth: parent.depth + 1,
-        excluded: parent.excluded || id === excludeRootId,
+        excluded: parent.excluded || excludeRootIds.includes(id),
       };
     }
     pathCache.set(id, result);

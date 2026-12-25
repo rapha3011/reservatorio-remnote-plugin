@@ -1,6 +1,15 @@
 import type { RNPlugin } from '@remnote/plugin-sdk';
 import { buildIndex, findCandidates, isPlainRem, normalize, stems, topicParts, type KnowledgeIndex } from './knowledge-index';
-import { call, findOrCreateDestination, getConfig, importCards, SETTING_SMART, type ReservatorioCard } from './reservatorio';
+import {
+  call,
+  findOrCreateDestination,
+  getConfig,
+  getDocumentIds,
+  importCards,
+  placesOf,
+  SETTING_SMART,
+  type ReservatorioCard,
+} from './reservatorio';
 
 const PENDING_KEY = 'pending-placements';
 export const LAST_IMPORT_KEY = 'last-import';
@@ -10,6 +19,7 @@ export interface LastImport {
   count: number;
   failed: number;
   incomplete?: number;
+  /** Onde entraram, já entre aspas (ex.: "Reservatório" e "Confusões"). */
   destino: string;
   fronts: string[];
   at: number;
@@ -56,7 +66,9 @@ export async function getIndex(plugin: RNPlugin, force = false): Promise<Knowled
   if (!force && cachedIndex && Date.now() - cachedIndex.builtAt < INDEX_MAX_AGE_MS) return cachedIndex;
   const config = await getConfig(plugin);
   const inbox = await findOrCreateDestination(plugin, config.destino);
-  cachedIndex = await buildIndex(plugin, inbox._id);
+  // Documentos fixos ("Confusões") também não são lugar para os outros cartões.
+  const documents = Object.values(await getDocumentIds(plugin));
+  cachedIndex = await buildIndex(plugin, [inbox._id, ...documents]);
   return cachedIndex;
 }
 
@@ -302,14 +314,15 @@ export async function importAndPlace(plugin: RNPlugin) {
     count: result.created,
     failed: result.failed,
     incomplete: result.incomplete,
-    destino: result.destino,
+    destino: placesOf(result),
     fronts: result.createdCards.map((c) => c.card.card_front.slice(0, 120)),
     at: Date.now(),
   };
   await plugin.storage.setSession(LAST_IMPORT_KEY, summary);
   const smart = (await plugin.settings.getSetting<boolean>(SETTING_SMART)) !== false;
-  if (smart) {
-    await queueSuggestions(plugin, result.createdCards);
+  const toPlace = result.createdCards.filter(({ card }) => !card.document);
+  if (smart && toPlace.length > 0) {
+    await queueSuggestions(plugin, toPlace);
     await openReview(plugin); // a janela de conferência já mostra o aviso de "importado"
   } else {
     await plugin.widget.openPopup('reservatorio_imported').catch(() => undefined);

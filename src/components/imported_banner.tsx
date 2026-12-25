@@ -16,7 +16,7 @@ export function ImportedBanner({ info, showList = false }: { info: LastImport; s
       <div style={{ fontWeight: 700, color: '#059669' }}>
         ✅ {info.count} {info.count === 1 ? 'cartão importado' : 'cartões importados'} às {hora}
       </div>
-      <div style={{ fontSize: 13, opacity: 0.8 }}>Entraram na caixa de entrada "{info.destino}".</div>
+      <div style={{ fontSize: 13, opacity: 0.8 }}>Entraram em {info.destino}.</div>
       {info.failed > 0 && (
         <div style={{ fontSize: 13, color: '#dc2626', marginTop: 4 }}>
           ⚠️ {info.failed} não {info.failed === 1 ? 'entrou' : 'entraram'}. Continuam no Reservatório e vou tentar de novo.
