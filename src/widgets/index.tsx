@@ -45,7 +45,7 @@ async function onActivate(plugin: ReactRNPlugin) {
   await plugin.settings.registerBooleanSetting({
     id: SETTING_QUESTION,
     title: 'Mostrar a questão no verso do cartão',
-    description: 'Ao virar o cartão, mostra a imagem (ou o texto) da questão que deu origem a ele, como Extra Card Detail.',
+    description: 'Ao virar o cartão, mostra a imagem da questão (ou o link para ela) que deu origem a ele, como Extra Card Detail.',
     defaultValue: true,
   });
 

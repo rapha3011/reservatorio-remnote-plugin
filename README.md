@@ -10,7 +10,7 @@ Personal (unlisted) plugin that imports the flashcards I approve in my own study
   using RemNote syntax (`>>`, `{{cloze}}`, `>>>`, `<<`, `<<<`).
 - If I wrote an extra note for the card in the app, it is added under the card as an "Extra Card Detail"
   child (the same as typing `/ecd`), so it shows when the card is flipped.
-- The question that originated the card (screenshot, or its text when there is no screenshot) is added as
+- The question that originated the card (screenshot; without one, a link to it on the question bank's site, or its text if there is no link) is added as
   another "Extra Card Detail", so I can see why the card matters. Can be turned off in the settings.
 - After creating a card, it tells the app the card was imported, so it is never imported twice.
 - Optional "smart placement": it suggests where each new card belongs in my notes and opens a popup
