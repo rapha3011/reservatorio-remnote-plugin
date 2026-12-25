@@ -31,11 +31,9 @@ function Match({ match, main, busy, onReset }: { match: CardMatch; main: boolean
       <div style={{ fontWeight: 600 }}>{match.front}</div>
       {match.back && <div style={{ fontSize: 13, opacity: 0.8 }}>{match.back}</div>}
       <div style={{ fontSize: 12, opacity: 0.7, margin: '4px 0' }}>{progress(match)}</div>
-      {match.reviews > 0 && (
-        <button style={main ? btn('#2563eb') : btn('transparent', 'inherit')} disabled={busy} onClick={onReset}>
-          Reiniciar este cartão
-        </button>
-      )}
+      <button style={main ? btn('#2563eb') : btn('transparent', 'inherit')} disabled={busy} onClick={onReset}>
+        {match.reviews > 0 ? 'Reiniciar este cartão' : 'É este: concluir o pedido'}
+      </button>
     </div>
   );
 }
@@ -70,7 +68,7 @@ function Request({ request, index, onDone }: { request: ResetRequest; index: Car
     run(async () => {
       await resetCards(plugin, match.remId);
       await answerRequest(plugin, { id: request.id, status: 'done', card: match.front.slice(0, 300) });
-      await plugin.app.toast('Cartão reiniciado. Ele volta para a fila como novo.');
+      await plugin.app.toast(match.reviews > 0 ? 'Cartão reiniciado. Ele volta para a fila como novo.' : 'Pedido concluído.');
       onDone();
     });
   const none = () =>

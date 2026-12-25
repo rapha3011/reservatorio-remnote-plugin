@@ -205,7 +205,10 @@ export async function resetCards(plugin: RNPlugin, remId: string): Promise<void>
   const pending = async () => {
     const rem = await plugin.rem.findOne(remId);
     if (!rem) throw new Error('Este cartão não existe mais no RemNote.');
-    return (await rem.getCards()).filter((card) => activeReviews(card) > 0);
+    // Os cartões de rem.getCards() só servem para leitura: no SDK 0.0.46 eles chamam "rem.updateCardRepetitionStatus",
+    // que não existe. Os de plugin.card chamam o endereço certo ("card.").
+    const cards = await Promise.all((await rem.getCards()).map((card) => plugin.card.findOne(card._id)));
+    return cards.flatMap((card) => (card && activeReviews(card) > 0 ? [card] : []));
   };
   for (const card of await pending()) await card.updateCardRepetitionStatus(QueueInteractionScore.RESET);
   for (let i = 0; i < CONFIRM_TRIES; i += 1) {
