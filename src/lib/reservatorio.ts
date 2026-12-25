@@ -22,7 +22,9 @@ export interface ReservatorioCard {
   card_extra?: string;
   /** Prints da questão: caminhos no app, sem prazo de validade. */
   question_images?: string[];
-  /** Texto da questão, usado quando não há print. */
+  /** Endereço da questão no site de origem, usado quando não há print. */
+  question_url?: string | null;
+  /** Texto da questão, usado quando não há print nem endereço. */
   question_text?: string;
   topic: string | null;
   /** Documento fixo (ex.: "Confusões"): o cartão vai direto para ele, sem procurar lugar nos resumos. */
@@ -214,18 +216,29 @@ async function addDetail(plugin: RNPlugin, rem: Rem, text: RichTextInterface) {
 
 const QUESTION_TEXT_MAX = 3000;
 
-/** A questão que deu origem ao cartão: cada print vira um detalhe extra; sem print, vai o texto. */
+/** A questão que deu origem ao cartão: cada print vira um detalhe extra; sem print, vai o link; sem link, o texto. */
 async function addQuestion(plugin: RNPlugin, rem: Rem, card: ReservatorioCard, baseUrl: string) {
   const images = card.question_images ?? [];
   for (const path of images) {
     const url = `${baseUrl}${path}`;
     await addDetail(plugin, rem, [{ i: 'i', url, ...(await displaySize(url)) }]);
   }
+  if (images.length > 0) return;
+  if (card.question_url) {
+    await addDetail(plugin, rem, ['Questão: ', await linkTo(plugin, card.question_url)]);
+    return;
+  }
   const text = (card.question_text ?? '').trim();
-  if (images.length === 0 && text) {
+  if (text) {
     const short = text.length > QUESTION_TEXT_MAX ? `${text.slice(0, QUESTION_TEXT_MAX).trimEnd()}…` : text;
     await addDetail(plugin, rem, [`Questão: ${short}`]);
   }
+}
+
+/** Link clicável (no RemNote, é a referência a um Rem de link). Se ele não deixar criar, vai o endereço escrito. */
+async function linkTo(plugin: RNPlugin, url: string): Promise<RichTextInterface[number]> {
+  const link = await plugin.rem.createLinkRem(url, false).catch(() => undefined);
+  return link ? { i: 'q', _id: link._id } : url;
 }
 
 const IMAGE_MAX_WIDTH = 600;
