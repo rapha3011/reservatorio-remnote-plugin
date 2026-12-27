@@ -209,8 +209,12 @@ async function addExtraCardDetail(plugin: RNPlugin, rem: Rem, extra: string) {
   }
 }
 
-async function addDetail(plugin: RNPlugin, rem: Rem, text: RichTextInterface) {
-  const child = await newRem(plugin, rem, text);
+/** `fallback`: texto simples, para o caso de o RemNote recusar o primeiro. */
+async function addDetail(plugin: RNPlugin, rem: Rem, text: RichTextInterface, fallback?: RichTextInterface) {
+  const child = await newRem(plugin, rem, text).catch((error) => {
+    if (!fallback) throw error;
+    return newRem(plugin, rem, fallback);
+  });
   await child.addPowerup(BuiltInPowerupCodes.ExtraCardDetail);
 }
 
@@ -225,7 +229,7 @@ async function addQuestion(plugin: RNPlugin, rem: Rem, card: ReservatorioCard, b
   }
   if (images.length > 0) return;
   if (card.question_url) {
-    await addDetail(plugin, rem, ['Questão: ', await linkTo(plugin, card.question_url)]);
+    await addDetail(plugin, rem, ['Questão: ', linkTo(card.question_url)], [`Questão: ${card.question_url}`]);
     return;
   }
   const text = (card.question_text ?? '').trim();
@@ -235,10 +239,12 @@ async function addQuestion(plugin: RNPlugin, rem: Rem, card: ReservatorioCard, b
   }
 }
 
-/** Link clicável (no RemNote, é a referência a um Rem de link). Se ele não deixar criar, vai o endereço escrito. */
-async function linkTo(plugin: RNPlugin, url: string): Promise<RichTextInterface[number]> {
-  const link = await plugin.rem.createLinkRem(url, false).catch(() => undefined);
-  return link ? { i: 'q', _id: link._id } : url;
+/**
+ * Link clicável. O campo é "iUrl": falta nos tipos do SDK 0.0.46, e o "url" que está lá o RemNote ignora.
+ * O texto é o próprio endereço: se um dia o link deixar de funcionar, ainda dá para copiar.
+ */
+function linkTo(url: string): RichTextInterface[number] {
+  return { i: 'm', iUrl: url, text: url } as RichTextInterface[number];
 }
 
 const IMAGE_MAX_WIDTH = 600;
