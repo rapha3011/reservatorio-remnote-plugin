@@ -9,7 +9,7 @@ Personal (unlisted) plugin that imports the flashcards I approve in my own study
   approved flashcards that were not imported yet and creates them in a "Reservatório" inbox document,
   using RemNote syntax (`>>`, `{{cloze}}`, `>>>`, `<<`, `<<<`).
 - If I wrote an extra note for the card in the app, it is added under the card as an "Extra Card Detail"
-  child (the same as typing `/ecd`), so it shows when the card is flipped.
+  child (the same as typing `/ecd`), so it shows when the card is flipped. Images I attached to that note are added too.
 - The question that originated the card (screenshot; without one, a link to it on the question bank's site, or its text if there is no link) is added as
   another "Extra Card Detail", so I can see why the card matters. Can be turned off in the settings.
 - After creating a card, it tells the app the card was imported, so it is never imported twice.
@@ -28,7 +28,7 @@ This plugin talks to **one external service: my own app** (default
 personal token that the user pastes in the settings.
 
 - It **downloads** the user's approved flashcards from that app.
-- Question screenshots are **not copied** into RemNote: the card stores a long, signed (unguessable) link to my app.
+- Question screenshots and the images I attach are **not copied** into RemNote: the card stores a long, signed (unguessable) link to my app.
   Anyone who has that exact link can open that image.
 - It **sends** back the ids of the cards it imported.
 - If "smart placement" is on, it **sends** the card text plus the names of up to 25 candidate Rems
