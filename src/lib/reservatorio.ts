@@ -8,6 +8,8 @@ export const SETTING_SMART = 'smart-placement';
 export const SETTING_QUESTION = 'show-question';
 export const DEFAULT_API_URL = 'https://reservatorio-estudos-28nm.vercel.app';
 export const DEFAULT_DESTINO = 'Reservatório';
+/** O parâmetro avisa ao app que este plugin conhece `extra_images`. */
+const CARDS_PATH = '/api/remnote/cards?imagens_ecd=1';
 const SENT_KEY = 'sent-ids';
 const DOCUMENTS_KEY = 'document-ids';
 
@@ -20,6 +22,8 @@ export interface ReservatorioCard {
   card_back: string;
   /** Detalhe extra escrito no app: vira filho(s) "Extra Card Detail" (/ecd). */
   card_extra?: string;
+  /** Imagens que o estudante pôs no detalhe extra: caminhos no app. */
+  extra_images?: string[];
   /** Prints da questão: caminhos no app, sem prazo de validade. */
   question_images?: string[];
   /** Endereço da questão no site de origem, usado quando não há print. */
@@ -66,7 +70,7 @@ export async function call<T>(config: Config, path: string, init?: RequestInit):
 /** Cartões aprovados que ainda não foram para o RemNote. */
 export async function fetchPendingCards(plugin: RNPlugin): Promise<ReservatorioCard[]> {
   const config = await getConfig(plugin);
-  const { cards } = await call<{ cards: ReservatorioCard[] }>(config, '/api/remnote/cards');
+  const { cards } = await call<{ cards: ReservatorioCard[] }>(config, CARDS_PATH);
   return cards;
 }
 
@@ -170,8 +174,9 @@ export async function createCardRem(
   plugin: RNPlugin,
   parent: Rem,
   card: ReservatorioCard,
-  /** Endereço do app, para montar o link das imagens; null = não mostrar a questão. */
-  questionBaseUrl: string | null = null
+  /** Endereço do app, para montar o link das imagens. */
+  baseUrl: string,
+  showQuestion: boolean
 ): Promise<{ rem: Rem; incomplete: boolean }> {
   const rem = await newRem(plugin, parent, toRichText(card.card_front.trim()));
   try {
@@ -189,7 +194,8 @@ export async function createCardRem(
   }
   try {
     await addExtraCardDetail(plugin, rem, card.card_extra ?? '');
-    if (questionBaseUrl !== null) await addQuestion(plugin, rem, card, questionBaseUrl);
+    await addImages(plugin, rem, card.extra_images, baseUrl);
+    if (showQuestion) await addQuestion(plugin, rem, card, baseUrl);
   } catch (error) {
     // O cartão em si está pronto; só faltou o detalhe extra.
     console.error('[Reservatório] detalhe extra não entrou', card.id, error);
@@ -218,15 +224,20 @@ async function addDetail(plugin: RNPlugin, rem: Rem, text: RichTextInterface, fa
   await child.addPowerup(BuiltInPowerupCodes.ExtraCardDetail);
 }
 
+/** Cada imagem vira um detalhe extra. */
+async function addImages(plugin: RNPlugin, rem: Rem, paths: string[] | undefined, baseUrl: string) {
+  for (const path of paths ?? []) {
+    const url = `${baseUrl}${path}`;
+    await addDetail(plugin, rem, [{ i: 'i', url, ...(await displaySize(url)) }]);
+  }
+}
+
 const QUESTION_TEXT_MAX = 3000;
 
 /** A questão que deu origem ao cartão: cada print vira um detalhe extra; sem print, vai o link; sem link, o texto. */
 async function addQuestion(plugin: RNPlugin, rem: Rem, card: ReservatorioCard, baseUrl: string) {
   const images = card.question_images ?? [];
-  for (const path of images) {
-    const url = `${baseUrl}${path}`;
-    await addDetail(plugin, rem, [{ i: 'i', url, ...(await displaySize(url)) }]);
-  }
+  await addImages(plugin, rem, images, baseUrl);
   if (images.length > 0) return;
   if (card.question_url) {
     await addDetail(plugin, rem, ['Questão: ', linkTo(card.question_url)], [`Questão: ${card.question_url}`]);
@@ -314,7 +325,7 @@ export interface ImportResult {
 /** Busca os cartões aprovados, cria os Rems e marca no Reservatório como enviados. */
 export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
   const config = await getConfig(plugin);
-  const { cards } = await call<{ cards: ReservatorioCard[] }>(config, '/api/remnote/cards');
+  const { cards } = await call<{ cards: ReservatorioCard[] }>(config, CARDS_PATH);
 
   // Proteção contra duplicar: cartões que já criamos mas o app não marcou (ex.: internet caiu).
   const alreadySent = new Set((await plugin.storage.getSynced<string[]>(SENT_KEY)) ?? []);
@@ -344,7 +355,8 @@ export async function importCards(plugin: RNPlugin): Promise<ImportResult> {
         plugin,
         await parentFor(card.document || null),
         card,
-        showQuestion ? config.baseUrl : null
+        config.baseUrl,
+        showQuestion
       );
       if (missingPart) incomplete += 1;
       createdIds.push(card.id);
